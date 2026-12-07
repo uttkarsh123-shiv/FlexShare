@@ -10,29 +10,40 @@ const getFileByCode = async (req, res) => {
     const code = cleanCode(req.params.code);
     if (code.length !== 6) return res.status(400).json({ message: 'Invalid file code format' });
 
-    const fileDoc = await filemodel.findOne({ code }).select('+password');
-    if (!fileDoc) return res.status(404).json({ message: 'File not found or has been removed' });
-    if (new Date() > fileDoc.expiry) return res.status(410).json({ message: 'File has expired' });
+    const fileCheck = await filemodel.findOne({ code }).select('+password');
+    if (!fileCheck) return res.status(404).json({ message: 'File not found or has been removed' });
+    if (new Date() > fileCheck.expiry) return res.status(410).json({ message: 'File has expired' });
 
-    if (fileDoc.hasPassword) {
+    if (fileCheck.hasPassword) {
       const { password } = req.body;
       if (!password) {
         return res.status(401).json({ message: 'Password required to access this file', requiresPassword: true });
       }
-      const valid = await bcrypt.compare(password, fileDoc.password);
+      const valid = await bcrypt.compare(password, fileCheck.password);
       if (!valid) {
         return res.status(401).json({ message: 'Invalid password', requiresPassword: true });
       }
     }
 
-    if (fileDoc.maxDownloads && fileDoc.downloadCount >= fileDoc.maxDownloads) {
+    const fileDoc = await filemodel.findOneAndUpdate(
+      {
+        code,
+        expiry: { $gt: new Date() },
+        $or: [
+          { maxDownloads: { $exists: false } },
+          { maxDownloads: null },
+          { $expr: { $lt: ['$downloadCount', '$maxDownloads'] } },
+        ],
+      },
+      { $inc: { downloadCount: 1 } },
+      { new: true }
+    );
+
+    if (!fileDoc) {
       return res.status(403).json({ message: 'Maximum download limit reached for this file' });
     }
 
     if (!fileDoc.fileUrl) return res.status(500).json({ message: 'File URL not available' });
-
-    fileDoc.downloadCount = (fileDoc.downloadCount || 0) + 1;
-    await fileDoc.save().catch((err) => logger.error('Error saving download count:', err));
 
     const presignedUrl = await getPresignedUrl(fileDoc.fileUrl, fileDoc.originalFileName);
 
