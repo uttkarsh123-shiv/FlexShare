@@ -17,4 +17,11 @@ const getRedisConnection = () => {
   return redisInstance;
 };
 
-module.exports = { getRedisConnection };
+const closeRedisConnection = async () => {
+  if (redisInstance) {
+    await redisInstance.quit();
+    redisInstance = null;
+  }
+};
+
+module.exports = { getRedisConnection, closeRedisConnection };
